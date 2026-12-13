@@ -463,6 +463,8 @@ def format_replay_timing_summary(event: dict[str, Any]) -> str | None:
         ("vector_prepare_time_sec", "vectors", format_sec),
         ("nullspace_time_sec", "nullspace", format_sec),
         ("true_residual_time_sec", "true-residuals", format_sec),
+        ("true_residual_check_time_sec_mean", "checks/solve", format_sec),
+        ("solve_time_sec_adjusted_mean", "adjusted/solve", format_sec),
     ))
 
     for field, label in (

@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 from typing import Any, NamedTuple
 
+CHECK_TIMINGS = ("true_residual_check_time_sec_mean", "solve_time_sec_adjusted_mean")
+
 REPLAY_METRIC_TYPES = {
     "objective_time_sec_median": float,
     "total_wall_time_sec": float,
@@ -31,6 +33,7 @@ REPLAY_METRIC_TYPES = {
     "ksp_setup_cache_misses": int,
     "solve_time_sec_total": float,
     "solve_time_sec_mean": float,
+    **dict.fromkeys(CHECK_TIMINGS, float),
     "solve_time_sec_median": float,
     "solve_time_sec_min": float,
     "solve_time_sec_max": float,
@@ -208,6 +211,8 @@ def validate_replay_result(
     strict = replay_result.get("true_residual") is not None
     for field, kind in REPLAY_METRIC_TYPES.items():
         if field not in replay_result:
+            if field in CHECK_TIMINGS:  # Older replays and native PETSc stopping.
+                continue
             errors.append(f"missing replay metric: {field}")
             continue
         value = replay_result[field]
@@ -220,7 +225,7 @@ def validate_replay_result(
         valid = is_number(value) if kind is float else type(value) is kind
         if not valid:
             errors.append(f"replay metric must be {kind.__name__}: {field}")
-        elif field.startswith("solve_time_sec_") and value < 0:
+        elif (field.startswith("solve_time_sec_") or field in CHECK_TIMINGS) and value < 0:
             errors.append(f"negative solve time: {field}")
     if objective_name not in replay_result:
         errors.append(f"missing objective metric: {objective_name}")

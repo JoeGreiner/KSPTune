@@ -163,6 +163,24 @@ stopping rule with the standalone replay executable, pass
 `-replay_true_residual 1e-5,1e-8`. Loading the exported PETSc options alone
 in another application uses that application's own convergence test.
 
+### Estimate solve time without iteration checks
+
+With `--true-residual`, each measured solve records the time spent in the
+convergence callback's true-residual check, averaged across MPI ranks.
+`true_residual_check_time_sec_mean` averages these times over measured solves.
+The existing `true_residual_time_sec` measures the separate checks before and
+after solving and is already outside the solve timer.
+
+With `--objective solve_time_sec_adjusted_mean`, each MPI rank subtracts its
+own iteration check time from its solve time. The replay records the maximum
+of these differences as `solve_time_sec_adjusted` for each measured solve
+and averages those maxima across samples. The slowest rank can change after
+subtraction, so the mean check time above is a separate diagnostic.
+This estimate uses one solve per sample. It cannot undo changes in cache
+behavior or MPI waiting times.
+Use `solve_time_sec_mean` (the default) for elapsed solve time including
+checks. Timeouts always use elapsed time.
+
 ## Saved runs
 
 `tuning_run.yaml` stores settings and derived metadata separately (format version 2);

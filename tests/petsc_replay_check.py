@@ -1,6 +1,7 @@
 """CTest integration check with the real PETSc writer and replay executable."""
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -33,6 +34,7 @@ def check_replay(writer: str, replay: str, directory: Path) -> None:
 
     # The 12-row tridiagonal fixture crosses 1e-3 at step 5, after one restart.
     before = solve("-ksp_max_it", "4", "-ksp_rtol", "1e-12")
+    assert "solve_time_sec_adjusted_mean" not in before
     assert before["steps"][0]["final_true_relative_residual"] > 1e-3
     for native_rtol in ("0.9", "1e-12"):
         result = solve("-replay_true_residual", "1e-3,1e-8", "-ksp_rtol", native_rtol,
@@ -42,10 +44,16 @@ def check_replay(writer: str, replay: str, directory: Path) -> None:
         for step in result["steps"]:
             assert step["iterations"] == 5
             assert step["final_true_residual_norm"] <= 1e-3 * step["rhs_norm"]
+            assert 0 <= step["true_residual_check_time_sec"] <= step["solve_time_sec"]
+            # On one rank the local subtraction is also the global maximum.
+            assert math.isclose(step["solve_time_sec_adjusted"],
+                                step["solve_time_sec"] - step["true_residual_check_time_sec"])
+        adjusted = sum(s["solve_time_sec_adjusted"] for s in result["steps"]) / len(result["steps"])
         score = evaluate_replay({"returncode": 0, "replay_result": result},
-                                true_residual=(1e-3, 1e-8), bad_cost=1e6)
+                                true_residual=(1e-3, 1e-8), bad_cost=1e6,
+                                objective_name="solve_time_sec_adjusted_mean")
         assert score.status == "success", score
-        assert score.objective_value == result["solve_time_sec_mean"]
+        assert math.isclose(score.objective_value, adjusted)
 
     initial = solve("-replay_true_residual", "0,4")
     assert initial["steps"][0]["iterations"] == 0

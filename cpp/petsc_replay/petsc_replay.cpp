@@ -156,6 +156,8 @@ struct step_result {
   int solve_index = 0;
   std::string snapshot_id;
   double solve_time_sec = 0.0;
+  double solve_time_sec_adjusted = 0.0;
+  double true_residual_check_time_sec = 0.0;
   double initial_true_residual_norm = 0.0;
   double rhs_norm = 0.0;
   double initial_true_relative_residual = 0.0;
@@ -197,6 +199,8 @@ struct replay_result {
   int ksp_setup_cache_misses = 0;
   double solve_time_sec_total = 0.0;
   double solve_time_sec_mean = 0.0;
+  double solve_time_sec_adjusted_mean = 0.0;
+  double true_residual_check_time_sec_mean = 0.0;
   double solve_time_sec_median = 0.0;
   double solve_time_sec_min = 0.0;
   double solve_time_sec_max = 0.0;
@@ -1729,6 +1733,7 @@ PetscErrorCode prepare_ksp_residual_history(KSP ksp,
 
 struct replay_convergence_context {
   ksptune::true_residual_test* strict = nullptr;
+  double check_time_sec = 0.0;
   PetscErrorCode (*original_converged)(KSP, PetscInt, PetscReal, KSPConvergedReason*, void*) =
       nullptr;
   void* original_context = nullptr;
@@ -1755,7 +1760,9 @@ PetscErrorCode replay_converged(KSP ksp,
         ctx->original_context));
   }
   if(ctx->strict) {
+    const double start = MPI_Wtime();
     KSPTUNE_PETSC_CALL(ctx->strict->check(ksp, iteration, reason));
+    ctx->check_time_sec += MPI_Wtime() - start;
   }
   if(ctx->soft_timeout_sec < 0.0) return 0;
   if(*reason != KSP_CONVERGED_ITERATING) return 0;
@@ -1989,8 +1996,12 @@ PetscErrorCode replay_snapshot(const replay_args& args,
     if(solve_error) return solve_error;
     if(restore_error) return restore_error;
     KSPTUNE_PETSC_CALL(PetscTime(&t1));
-    double solve_elapsed = double(t1 - t0);
-    PetscCallMPI(MPI_Allreduce(MPI_IN_PLACE, &solve_elapsed, 1, MPI_DOUBLE, MPI_MAX, PETSC_COMM_WORLD));
+    // The slowest rank can change when we remove each rank's own check time.
+    const double local_elapsed = double(t1 - t0);
+    double maxima[] = {local_elapsed, local_elapsed - convergence.check_time_sec};
+    PetscCallMPI(MPI_Allreduce(MPI_IN_PLACE, maxima, convergence.strict ? 2 : 1,
+                               MPI_DOUBLE, MPI_MAX, PETSC_COMM_WORLD));
+    const double solve_elapsed = maxima[0];
     if(aggregate.soft_timeout_sec >= 0.0) {
       aggregate.soft_timeout_elapsed_sec += solve_elapsed;
     }
@@ -2030,6 +2041,15 @@ PetscErrorCode replay_snapshot(const replay_args& args,
       step.solve_index = snap.solve_index;
       step.snapshot_id = snap.snapshot_id;
       step.solve_time_sec = solve_elapsed;
+      if(convergence.strict) {
+        step.solve_time_sec_adjusted = maxima[1];
+        // Keep the rank mean as a separate profiling metric.
+        int ranks;
+        PetscCallMPI(MPI_Comm_size(PETSC_COMM_WORLD, &ranks));
+        PetscCallMPI(MPI_Allreduce(&convergence.check_time_sec, &step.true_residual_check_time_sec,
+                                   1, MPI_DOUBLE, MPI_SUM, PETSC_COMM_WORLD));
+        step.true_residual_check_time_sec /= ranks;
+      }
       step.initial_true_residual_norm = initial_residual;
       step.rhs_norm = rhs_norm;
       step.initial_true_relative_residual = initial_relative;
@@ -2246,6 +2266,8 @@ PetscErrorCode write_json_result(const replay_result& result, const std::string&
   }
   if(result.target.enabled()) {
     output["true_residual"] = {result.target.rtol, result.target.atol};
+    output["true_residual_check_time_sec_mean"] = result.true_residual_check_time_sec_mean;
+    output["solve_time_sec_adjusted_mean"] = result.solve_time_sec_adjusted_mean;
   }
   output["steps"] = json::array();
   for(const step_result& step : result.steps) {
@@ -2268,6 +2290,10 @@ PetscErrorCode write_json_result(const replay_result& result, const std::string&
       {"reason", reason_string(step.reason_code)},
       {"reason_code", step.reason_code}
     };
+    if(result.target.enabled()) {
+      entry["true_residual_check_time_sec"] = step.true_residual_check_time_sec;
+      entry["solve_time_sec_adjusted"] = step.solve_time_sec_adjusted;
+    }
     if(result.target.enabled() && step.rhs_norm == 0.0) {
       entry["initial_true_relative_residual"] = nullptr;
       entry["final_true_relative_residual"] = nullptr;
@@ -2543,6 +2569,8 @@ PetscErrorCode run_replay_snapshots(const replay_args& args,
     for(const auto& step : aggregate.steps) total += step.*metric;
     return aggregate.steps.empty() ? 0.0 : total / aggregate.steps.size();
   };
+  aggregate.solve_time_sec_adjusted_mean = step_mean(&step_result::solve_time_sec_adjusted);
+  aggregate.true_residual_check_time_sec_mean = step_mean(&step_result::true_residual_check_time_sec);
   aggregate.initial_true_residual_norm_mean = step_mean(&step_result::initial_true_residual_norm);
   aggregate.initial_true_relative_residual_mean = step_mean(&step_result::initial_true_relative_residual);
   aggregate.final_true_residual_norm_mean = step_mean(&step_result::final_true_residual_norm);

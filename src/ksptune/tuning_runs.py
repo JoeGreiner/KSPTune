@@ -40,6 +40,7 @@ from .petsc_options import (
 )
 from .petsc_help import query_petsc_options_help
 from .replay_results import (
+    CHECK_TIMINGS,
     DEFAULT_MAX_TRUE_RELATIVE_RESIDUAL,
     DEFAULT_MAX_TRUE_RESIDUAL_NORM,
     evaluate_replay,
@@ -649,6 +650,8 @@ class TuningSettings:
 
     def __post_init__(self) -> None:
         validate_residual_limits(self.max_true_relative_residual, self.max_true_residual_norm)
+        if self.objective_name in CHECK_TIMINGS and self.true_residual is None:
+            raise ValueError(f"{self.objective_name} requires --true-residual RTOL ATOL.")
         if self.true_residual is not None:
             rtol, atol = self.true_residual
             validate_residual_limits(rtol, atol)
