@@ -134,6 +134,35 @@ The KSP and true residuals use different norms. Thus, `ksp rel_final=6.419e-09`
 can meet `rtol=1e-8` while `true rel_final=5.924e-07` is larger. The latter is
 checked separately against `true_rel_gate<=1e-4`.
 
+### Stop on the true residual
+
+Use the same target across preconditioners when replaying existing PETSc snapshots.
+
+```sh
+ksptune tune --snapshot-directory snapshots --output-directory comparison \
+  --parameter-search-space petsc.boomeramg_extended --trials 10 \
+  --true-residual 1e-5 1e-8
+```
+
+`--true-residual RTOL ATOL` enables explicit stopping for left-preconditioned
+GMRES and CG without KSP diagonal scaling. Starting at iteration zero, replay
+stops at the first iterate satisfying
+`||b_eff - A*x||₂ <= max(ATOL, RTOL * ||b_eff||₂)`. The effective right-hand
+side includes PETSc's transpose-nullspace projection. A zero right-hand side
+uses only ATOL and has no relative residual (JSON `null`).
+
+The KSP norm remains available for diagnostics. PETSc divergence, iteration
+limits and timeouts still apply. The measured solve time includes the checks
+during iteration. KSPTune independently checks the returned solution outside
+the timer for every measured solve. This criterion replaces both final residual
+limits. Omit the option for the original PETSc stopping and post-solve checks.
+
+The target stays fixed on resume. It belongs to the replay and is saved in
+`tuning_run.yaml`, separate from `best_petsc_options.txt`. To reproduce the
+stopping rule with the standalone replay executable, pass
+`-replay_true_residual 1e-5,1e-8`. Loading the exported PETSc options alone
+in another application uses that application's own convergence test.
+
 ## Saved runs
 
 `tuning_run.yaml` stores settings and derived metadata separately (format version 2);

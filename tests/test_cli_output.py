@@ -251,6 +251,15 @@ def test_tune_command_runs_until_stopped_by_default(monkeypatch) -> None:
     assert captured["force_restart"] is False
 
 
+def test_true_residual_replaces_both_post_solve_limits(monkeypatch) -> None:
+    settings = run_tune_command(monkeypatch, "--true-residual", "1e-5", "1e-8")
+    assert settings["true_residual"] == (1e-5, 1e-8)
+    assert settings["max_true_relative_residual"] is None
+    assert settings["max_true_residual_norm"] is None
+    with pytest.raises(ValueError, match="at least one positive"):
+        run_tune_command(monkeypatch, "--true-residual", "0", "0")
+
+
 def test_tune_command_uses_fixed_trials_when_requested(monkeypatch) -> None:
     captured = run_tune_command(
         monkeypatch,

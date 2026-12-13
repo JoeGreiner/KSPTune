@@ -293,6 +293,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tune.add_argument("--objective", dest="objective_name")
     tune.add_argument(
+        "--true-residual", nargs=2, type=float, metavar=("RTOL", "ATOL"),
+        help="Stop replay at the first ||b-Ax|| <= max(ATOL, RTOL*||b||). "
+             "Replaces the two post-solve limits. Does not change exported PETSc options.",
+    )
+    tune.add_argument(
         "--nullspace",
         help=(
             "Replay nullspace: from-metadata, none, constant, or field:<index>[,block_size=<n>]."

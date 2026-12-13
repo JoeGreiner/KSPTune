@@ -2,6 +2,7 @@
 #include "json_io.hpp"
 #include "snapshot_io.hpp"
 #include "replay_cache.hpp"
+#include "true_residual.hpp"
 
 #if defined(__has_include)
 #if __has_include(<HYPRE_utilities.h>)
@@ -70,6 +71,7 @@ using ksptune::trim;
   } while(false)
 
 struct replay_args {
+  ksptune::true_residual_target target;
   std::string snapshot_collection_path;
   std::string json_output_path;
   std::string initial_guess_vector_path;
@@ -169,6 +171,7 @@ struct step_result {
 };
 
 struct replay_result {
+  ksptune::true_residual_target target;
   double objective_time_sec_median = 1.0e30;
   double total_wall_time_sec = 0.0;
   double matrix_load_time_sec = 0.0;
@@ -378,6 +381,7 @@ void clear_replay_options()
     "-replay_hypre_hierarchy_diagnostics",
     "-replay_cache_memory_mb",
     "-replay_soft_timeout_sec",
+    "-replay_true_residual",
   };
   for(const char* key : keys) {
     PetscOptionsClearValue(nullptr, key);
@@ -1723,7 +1727,8 @@ PetscErrorCode prepare_ksp_residual_history(KSP ksp,
   return 0;
 }
 
-struct soft_timeout_convergence_context {
+struct replay_convergence_context {
+  ksptune::true_residual_test* strict = nullptr;
   PetscErrorCode (*original_converged)(KSP, PetscInt, PetscReal, KSPConvergedReason*, void*) =
       nullptr;
   void* original_context = nullptr;
@@ -1732,42 +1737,39 @@ struct soft_timeout_convergence_context {
   double solve_elapsed_before_sec = 0.0;
   double solve_start_time_sec = 0.0;
   bool* soft_timeout_triggered = nullptr;
-  double* soft_timeout_elapsed_sec = nullptr;
 };
 
-PetscErrorCode soft_timeout_converged(KSP ksp,
-                                      PetscInt iteration,
-                                      PetscReal residual_norm,
-                                      KSPConvergedReason* reason,
-                                      void* context)
+PetscErrorCode replay_converged(KSP ksp,
+                                PetscInt iteration,
+                                PetscReal residual_norm,
+                                KSPConvergedReason* reason,
+                                void* context)
 {
-  auto* timeout_context = static_cast<soft_timeout_convergence_context*>(context);
-  if(timeout_context && timeout_context->original_converged) {
-    KSPTUNE_PETSC_CALL(timeout_context->original_converged(
+  auto* ctx = static_cast<replay_convergence_context*>(context);
+  if(ctx->original_converged) {
+    KSPTUNE_PETSC_CALL(ctx->original_converged(
         ksp,
         iteration,
         residual_norm,
         reason,
-        timeout_context->original_context));
+        ctx->original_context));
   }
-  if(!timeout_context || timeout_context->soft_timeout_sec < 0.0) return 0;
+  if(ctx->strict) {
+    KSPTUNE_PETSC_CALL(ctx->strict->check(ksp, iteration, reason));
+  }
+  if(ctx->soft_timeout_sec < 0.0) return 0;
   if(*reason != KSP_CONVERGED_ITERATING) return 0;
 
   PetscLogDouble now = 0.0;
   KSPTUNE_PETSC_CALL(PetscTime(&now));
-  double elapsed = timeout_context->solve_elapsed_before_sec +
-      double(now - timeout_context->solve_start_time_sec);
+  double elapsed = ctx->solve_elapsed_before_sec +
+      double(now - ctx->solve_start_time_sec);
   // All ranks must leave the collective solve on the same iteration.
   PetscCallMPI(MPI_Allreduce(MPI_IN_PLACE, &elapsed, 1, MPI_DOUBLE, MPI_MAX,
                              PetscObjectComm((PetscObject)ksp)));
-  if(elapsed >= timeout_context->soft_timeout_sec) {
+  if(elapsed >= ctx->soft_timeout_sec) {
     *reason = KSP_DIVERGED_ITS;
-    if(timeout_context->soft_timeout_triggered) {
-      *timeout_context->soft_timeout_triggered = true;
-    }
-    if(timeout_context->soft_timeout_elapsed_sec) {
-      *timeout_context->soft_timeout_elapsed_sec = elapsed;
-    }
+    *ctx->soft_timeout_triggered = true;
   }
   return 0;
 }
@@ -1915,6 +1917,10 @@ PetscErrorCode replay_snapshot(const replay_args& args,
   KSPTUNE_PETSC_CALL(memory.sample(aggregate, "after_setup", snap.solve_index, snap.snapshot_id));
 
   KSPTUNE_PETSC_CALL(memory.sample(aggregate, "before_solve", snap.solve_index, snap.snapshot_id));
+  ksptune::true_residual_test strict;
+  strict.target = args.target;
+  if(args.target.enabled()) KSPTUNE_PETSC_CALL(strict.prepare(ksp, solution, right_hand_side));
+  Vec check_rhs = args.target.enabled() ? strict.effective_rhs : right_hand_side.value;
   for(int iteration = 0; iteration < args.warmup + args.repeat; ++iteration) {
     const bool measured_iteration = iteration >= args.warmup;
     if(args.use_initial_guess) {
@@ -1932,7 +1938,7 @@ PetscErrorCode replay_snapshot(const replay_args& args,
     KSPTUNE_PETSC_CALL(PetscTime(&residual_start));
     KSPTUNE_PETSC_CALL(compute_residual_norm(
         matrix,
-        right_hand_side,
+        check_rhs,
         solution,
         initial_residual,
         rhs_norm,
@@ -1943,25 +1949,28 @@ PetscErrorCode replay_snapshot(const replay_args& args,
     aggregate.true_residual_time_sec += true_residual_elapsed;
 
     KSPTUNE_PETSC_CALL(PetscTime(&t0));
-    soft_timeout_convergence_context soft_timeout_context;
-    bool soft_timeout_installed = false;
-    if(aggregate.soft_timeout_sec >= 0.0) {
+    replay_convergence_context convergence;
+    if(args.target.enabled()) {
+      strict.last_iteration = -1;
+      strict.rhs_norm = rhs_norm;
+      convergence.strict = &strict;
+    }
+    const bool test_installed = convergence.strict || aggregate.soft_timeout_sec >= 0.0;
+    if(test_installed) {
       KSPTUNE_PETSC_CALL(KSPGetAndClearConvergenceTest(
           ksp,
-          &soft_timeout_context.original_converged,
-          &soft_timeout_context.original_context,
-          &soft_timeout_context.original_destroy));
-      soft_timeout_context.soft_timeout_sec = aggregate.soft_timeout_sec;
-      soft_timeout_context.solve_elapsed_before_sec = aggregate.soft_timeout_elapsed_sec;
-      soft_timeout_context.solve_start_time_sec = double(t0);
-      soft_timeout_context.soft_timeout_triggered = &aggregate.soft_timeout_triggered;
-      soft_timeout_context.soft_timeout_elapsed_sec = &aggregate.soft_timeout_elapsed_sec;
+          &convergence.original_converged,
+          &convergence.original_context,
+          &convergence.original_destroy));
+      convergence.soft_timeout_sec = aggregate.soft_timeout_sec;
+      convergence.solve_elapsed_before_sec = aggregate.soft_timeout_elapsed_sec;
+      convergence.solve_start_time_sec = double(t0);
+      convergence.soft_timeout_triggered = &aggregate.soft_timeout_triggered;
       KSPTUNE_PETSC_CALL(KSPSetConvergenceTest(
           ksp,
-          soft_timeout_converged,
-          &soft_timeout_context,
+          replay_converged,
+          &convergence,
           nullptr));
-      soft_timeout_installed = true;
     }
     bool solve_stage_pushed = false;
     if(measured_iteration && solve_mpi_logging_enabled) {
@@ -1970,23 +1979,20 @@ PetscErrorCode replay_snapshot(const replay_args& args,
     const PetscErrorCode solve_error = KSPSolve(ksp, right_hand_side, solution);
     if(solve_stage_pushed) PetscLogStagePop();
     PetscErrorCode restore_error = 0;
-    if(soft_timeout_installed) {
+    if(test_installed) {
       restore_error = KSPSetConvergenceTest(
           ksp,
-          soft_timeout_context.original_converged,
-          soft_timeout_context.original_context,
-          soft_timeout_context.original_destroy);
+          convergence.original_converged,
+          convergence.original_context,
+          convergence.original_destroy);
     }
     if(solve_error) return solve_error;
     if(restore_error) return restore_error;
     KSPTUNE_PETSC_CALL(PetscTime(&t1));
     double solve_elapsed = double(t1 - t0);
-    MPI_Allreduce(MPI_IN_PLACE, &solve_elapsed, 1, MPI_DOUBLE, MPI_MAX, PETSC_COMM_WORLD);
+    PetscCallMPI(MPI_Allreduce(MPI_IN_PLACE, &solve_elapsed, 1, MPI_DOUBLE, MPI_MAX, PETSC_COMM_WORLD));
     if(aggregate.soft_timeout_sec >= 0.0) {
-      const double solve_elapsed_before = soft_timeout_installed
-          ? soft_timeout_context.solve_elapsed_before_sec
-          : aggregate.soft_timeout_elapsed_sec;
-      aggregate.soft_timeout_elapsed_sec = solve_elapsed_before + solve_elapsed;
+      aggregate.soft_timeout_elapsed_sec += solve_elapsed;
     }
 
     KSPConvergedReason reason;
@@ -2008,7 +2014,7 @@ PetscErrorCode replay_snapshot(const replay_args& args,
     KSPTUNE_PETSC_CALL(PetscTime(&residual_start));
     KSPTUNE_PETSC_CALL(compute_residual_norm(
         matrix,
-        right_hand_side,
+        check_rhs,
         solution,
         final_residual,
         final_rhs_norm,
@@ -2238,6 +2244,9 @@ PetscErrorCode write_json_result(const replay_result& result, const std::string&
     };
     output["matrices"].push_back(std::move(entry));
   }
+  if(result.target.enabled()) {
+    output["true_residual"] = {result.target.rtol, result.target.atol};
+  }
   output["steps"] = json::array();
   for(const step_result& step : result.steps) {
     json entry = {
@@ -2259,6 +2268,12 @@ PetscErrorCode write_json_result(const replay_result& result, const std::string&
       {"reason", reason_string(step.reason_code)},
       {"reason_code", step.reason_code}
     };
+    if(result.target.enabled() && step.rhs_norm == 0.0) {
+      entry["initial_true_relative_residual"] = nullptr;
+      entry["final_true_relative_residual"] = nullptr;
+      output["initial_true_relative_residual_mean"] = nullptr;
+      output["final_true_relative_residual_mean"] = nullptr;
+    }
     output["steps"].push_back(std::move(entry));
   }
   output["pc_diagnostics"] = json::array();
@@ -2447,6 +2462,7 @@ PetscErrorCode run_replay_snapshots(const replay_args& args,
   KSPTUNE_PETSC_CALL(selected_snapshots(args, available_snapshots, snapshots));
 
   replay_result aggregate;
+  aggregate.target = args.target;
   aggregate.repeat = args.repeat;
   aggregate.warmup = args.warmup;
   aggregate.snapshots = int(snapshots.size());
@@ -2701,7 +2717,9 @@ int main(int argc, char** argv)
 {
   PetscErrorCode ierr = PetscInitialize(&argc, &argv, nullptr, nullptr);
   if(ierr) return int(ierr);
-  const replay_args args = parse_args(argc, argv);
+  replay_args args = parse_args(argc, argv);
+  ierr = args.target.read_options();
+  if(ierr) { PetscFinalize(); return int(ierr); }
   clear_replay_options();
   if(args.options_help) {
     ierr = run_options_help();

@@ -280,6 +280,16 @@ def format_solver_configuration(event: dict[str, Any]) -> str:
     return " ".join(parts) if parts else "n/a"
 
 
+def format_residual_limits(event: dict[str, Any], comparison: str) -> str:
+    if event.get("true_residual") is not None:
+        rtol, atol = event["true_residual"]
+        return f"stop=true_residual true_rtol={format_policy_value(rtol)} true_atol={format_policy_value(atol)}"
+    return (
+        f"true_abs_gate{comparison}{format_policy_value(event.get('max_true_residual_norm'))} "
+        f"true_rel_gate{comparison}{format_policy_value(event.get('max_true_relative_residual'))}"
+    )
+
+
 def format_numerics_summary(event: dict[str, Any]) -> str:
     solver_configuration = event.get("default_solver_configuration") or {}
     return (
@@ -289,8 +299,7 @@ def format_numerics_summary(event: dict[str, Any]) -> str:
         f"rtol={format_policy_value(solver_configuration.get('ksp_rtol'))} "
         f"atol={format_policy_value(solver_configuration.get('ksp_atol'))} "
         f"max_it={format_policy_value(solver_configuration.get('ksp_max_it'))} "
-        f"true_abs_gate={format_policy_value(event.get('max_true_residual_norm'))} "
-        f"true_rel_gate={format_policy_value(event.get('max_true_relative_residual'))}"
+        f"{format_residual_limits(event, '=')}"
     )
 
 
@@ -330,6 +339,7 @@ def format_ksp_tolerances(event: dict[str, Any]) -> str | None:
             "ksp_atol",
             "ksp_dtol",
             "ksp_max_it",
+            "true_residual",
             "max_true_residual_norm",
             "max_true_relative_residual",
         )
@@ -340,8 +350,7 @@ def format_ksp_tolerances(event: dict[str, Any]) -> str | None:
         f"atol={format_policy_value(event.get('ksp_atol'))} "
         f"dtol={format_policy_value(event.get('ksp_dtol'))} "
         f"max_it={format_policy_value(event.get('ksp_max_it'))} "
-        f"true_abs_gate<={format_policy_value(event.get('max_true_residual_norm'))} "
-        f"true_rel_gate<={format_policy_value(event.get('max_true_relative_residual'))}"
+        f"{format_residual_limits(event, '<=')}"
     )
 
 

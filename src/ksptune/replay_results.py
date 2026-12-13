@@ -205,12 +205,17 @@ def validate_replay_result(
     version = replay_result.get("schema_version")
     if type(version) is not int or version != 1:
         return [f"unsupported replay schema version: {version!r}; expected 1"]
+    strict = replay_result.get("true_residual") is not None
     for field, kind in REPLAY_METRIC_TYPES.items():
         if field not in replay_result:
             errors.append(f"missing replay metric: {field}")
             continue
         value = replay_result[field]
         if value is None and field in NULLABLE_REPLAY_RESULT_FIELDS:
+            continue
+        if strict and value is None and field in (
+            "initial_true_relative_residual_mean", "final_true_relative_residual_mean",
+        ):
             continue
         valid = is_number(value) if kind is float else type(value) is kind
         if not valid:
@@ -235,9 +240,13 @@ def validate_replay_result(
             if not isinstance(step, dict):
                 errors.append(f"replay step must be an object: steps[{index}]")
                 continue
+            if strict and (not is_number(step.get("rhs_norm")) or step["rhs_norm"] < 0):
+                errors.append(f"invalid RHS norm: steps[{index}].rhs_norm")
             for field in (
                 "solve_time_sec", "final_true_residual_norm", "final_true_relative_residual",
             ):
+                if strict and field == "final_true_relative_residual" and step.get("rhs_norm") == 0:
+                    continue
                 if not is_number(step.get(field)):
                     errors.append(f"replay step metric must be finite: steps[{index}].{field}")
                 elif step[field] < 0:
@@ -258,6 +267,7 @@ def evaluate_replay(
     *,
     bad_cost: float,
     objective_name: str = "solve_time_sec_mean",
+    true_residual: tuple[float, float] | None = None,
     max_true_relative_residual: float | None = DEFAULT_MAX_TRUE_RELATIVE_RESIDUAL,
     max_true_residual_norm: float | None = DEFAULT_MAX_TRUE_RESIDUAL_NORM,
 ) -> ReplayEvaluation:
@@ -299,6 +309,23 @@ def evaluate_replay(
         )
     if not result["converged"]:
         return ReplayEvaluation("nonconverged", bad_cost, f"not converged: {result['reason']}")
+
+    # Older binaries may silently ignore an unknown replay option.
+    expected_target = list(true_residual) if true_residual is not None else None
+    if result.get("true_residual") != expected_target:
+        return ReplayEvaluation("invalid_result", bad_cost, "Replay used a different stopping criterion")
+    if true_residual is not None:
+        rtol, atol = true_residual
+        validate_residual_limits(rtol, atol)
+        for index, step in enumerate(result["steps"]):
+            limit = max(atol, rtol * step["rhs_norm"])
+            norm = step["final_true_residual_norm"]
+            if norm > limit:
+                return ReplayEvaluation(
+                    "residual_rejected", bad_cost,
+                    f"step {index} true residual too large: {norm:.6g} > {limit:.6g}",
+                )
+        return ReplayEvaluation("success", result[objective_name])
 
     for field, limit, label in (
         ("final_true_relative_residual", max_true_relative_residual, "true relative residual"),

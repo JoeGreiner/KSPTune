@@ -217,6 +217,7 @@ class ReplayServerTargetFunction:
         evaluation = evaluate_replay(
             replay_record,
             objective_name=self.settings.objective_name,
+            true_residual=self.settings.true_residual,
             bad_cost=BAD_COST,
             max_true_relative_residual=self.settings.max_true_relative_residual,
             max_true_residual_norm=self.settings.max_true_residual_norm,
@@ -239,6 +240,7 @@ class ReplayServerTargetFunction:
             "stdout_path": replay_record.get("stdout_path"),
             "stderr_path": replay_record.get("stderr_path"),
             "objective_name": self.settings.objective_name,
+            "true_residual": self.settings.true_residual,
             "objective_value": evaluation.objective_value,
             "status": evaluation.status,
             "replay_result_path": replay_record["replay_result_path"],
@@ -629,6 +631,7 @@ class TuningSettings:
     hard_timeout_sec: float | None = None
     replay_startup_timeout_sec: float | None = None
     objective_name: str = "solve_time_sec_mean"
+    true_residual: tuple[float, float] | None = None
     seed: int = 1
     dry_run: bool = False
     run_until_stopped: bool = False
@@ -646,6 +649,17 @@ class TuningSettings:
 
     def __post_init__(self) -> None:
         validate_residual_limits(self.max_true_relative_residual, self.max_true_residual_norm)
+        if self.true_residual is not None:
+            rtol, atol = self.true_residual
+            validate_residual_limits(rtol, atol)
+            if rtol is None or atol is None or not (rtol or atol):
+                raise ValueError("True residual stopping needs two limits, at least one positive.")
+            if (self.max_true_relative_residual not in (None, DEFAULT_MAX_TRUE_RELATIVE_RESIDUAL)
+                    or self.max_true_residual_norm not in (None, DEFAULT_MAX_TRUE_RESIDUAL_NORM)):
+                raise ValueError("Do not combine --true-residual with custom post-solve limits.")
+            object.__setattr__(self, "true_residual", (rtol, atol))
+            object.__setattr__(self, "max_true_relative_residual", None)
+            object.__setattr__(self, "max_true_residual_norm", None)
         if self.trials is None:
             object.__setattr__(self, "run_until_stopped", True)
         if self.hard_timeout_sec is None and self.soft_timeout_sec is not None:
@@ -727,6 +741,9 @@ def prepare_tuning(
         mpi_processes=settings.mpi_processes,
     )
     replay_options = [*nullspace["replay_options"], *actions["replay_options"]]
+    if settings.true_residual is not None:
+        rtol, atol = settings.true_residual
+        replay_options.extend(["-replay_true_residual", f"{rtol},{atol}"])
     if not settings.reuse_ksp_setup:
         replay_options.extend(["-replay_reuse_ksp_setup", "false"])
     if not settings.use_initial_guess:

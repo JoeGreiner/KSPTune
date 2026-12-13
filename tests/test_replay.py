@@ -613,6 +613,22 @@ def test_worst_step_decides_acceptance_even_when_mean_passes(field: str) -> None
     assert rejected.objective_value == BAD_COST
 
 
+def test_true_residual_rechecks_each_solve_with_its_own_rhs() -> None:
+    result = valid_replay_result()
+    record = {"returncode": 0, "replay_result": result}
+    target = (1e-5, 1e-8)
+    # A replay binary that ignored the requested mode cannot supply a valid score.
+    assert evaluate_replay(record, true_residual=target, bad_cost=BAD_COST).status == "invalid_result"
+    result["true_residual"] = list(target)
+    large, zero = result["steps"]
+    large.update(rhs_norm=100, final_true_residual_norm=1e-3, final_true_relative_residual=1e-5)
+    zero.update(rhs_norm=0, final_true_residual_norm=1e-8, final_true_relative_residual=None)
+    assert evaluate_replay(record, true_residual=target, bad_cost=BAD_COST).status == "success"
+    zero["final_true_residual_norm"] = 1.01e-8
+    rejected = evaluate_replay(record, true_residual=target, bad_cost=BAD_COST)
+    assert rejected.status == "residual_rejected"
+
+
 def test_replay_failure_reason_explains_petsc_signal_returncode() -> None:
     replay_record = {
         "returncode": 59,
