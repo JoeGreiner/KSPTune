@@ -539,6 +539,9 @@ def test_replay_objective_uses_scaled_cost_for_soft_timeout() -> None:
         ).objective_value
         == 18.75
     )
+    # A timeout from an older binary is not a score for the requested criterion.
+    mismatch = evaluate_replay(replay_record, true_residual=(1e-6, 1e-8), bad_cost=BAD_COST)
+    assert mismatch.status == "invalid_result" and mismatch.objective_value == BAD_COST
 
 
 def test_replay_objective_uses_scaled_cost_for_hard_timeout() -> None:
@@ -589,10 +592,15 @@ def test_success_requires_all_measured_steps(remaining: int) -> None:
     assert evaluation.status == "invalid_result"
 
 
-def test_negative_solve_time_cannot_win() -> None:
+@pytest.mark.parametrize(
+    "objective", ["solve_time_sec_mean", "total_wall_time_sec", "objective_time_sec_median"]
+)
+def test_negative_time_cannot_win(objective: str) -> None:
     result = valid_replay_result()
-    result["solve_time_sec_mean"] = -0.1
-    evaluation = evaluate_replay({"returncode": 0, "replay_result": result}, bad_cost=BAD_COST)
+    result[objective] = -0.1
+    evaluation = evaluate_replay(
+        {"returncode": 0, "replay_result": result}, objective_name=objective, bad_cost=BAD_COST
+    )
     assert evaluation.status == "invalid_result"
 
 

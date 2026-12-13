@@ -225,8 +225,8 @@ def validate_replay_result(
         valid = is_number(value) if kind is float else type(value) is kind
         if not valid:
             errors.append(f"replay metric must be {kind.__name__}: {field}")
-        elif (field.startswith("solve_time_sec_") or field in CHECK_TIMINGS) and value < 0:
-            errors.append(f"negative solve time: {field}")
+        elif "_time_sec" in field and value < 0:
+            errors.append(f"negative replay time: {field}")
     if objective_name not in replay_result:
         errors.append(f"missing objective metric: {objective_name}")
     elif not is_number(replay_result[objective_name]):
@@ -304,6 +304,10 @@ def evaluate_replay(
         return ReplayEvaluation(
             "invalid_result", bad_cost, "invalid replay result: " + "; ".join(errors)
         )
+    # Older binaries may silently ignore an unknown replay option.
+    expected_target = list(true_residual) if true_residual is not None else None
+    if result.get("true_residual") != expected_target:
+        return ReplayEvaluation("invalid_result", bad_cost, "Replay used a different stopping criterion")
     if result["soft_timeout_triggered"]:
         timeout = result["soft_timeout_sec"]
         elapsed = result["soft_timeout_elapsed_sec"]
@@ -315,10 +319,6 @@ def evaluate_replay(
     if not result["converged"]:
         return ReplayEvaluation("nonconverged", bad_cost, f"not converged: {result['reason']}")
 
-    # Older binaries may silently ignore an unknown replay option.
-    expected_target = list(true_residual) if true_residual is not None else None
-    if result.get("true_residual") != expected_target:
-        return ReplayEvaluation("invalid_result", bad_cost, "Replay used a different stopping criterion")
     if true_residual is not None:
         rtol, atol = true_residual
         validate_residual_limits(rtol, atol)
