@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from test_replay import valid_replay_result
+from test_replay import single_solve_result
 
 from ksptune.parameter_search_spaces import load_parameter_search_space, write_configspace_json
 from ksptune.snapshot_collections import load_snapshots_from_directory, write_snapshot_collection
@@ -649,7 +649,8 @@ def test_run_until_stopped_writes_best_so_far_after_keyboard_interrupt(
     dump_directory = tmp_path / "dumps"
     dump_directory.mkdir()
     write_minimal_snapshot(dump_directory)
-    snapshot_directory = dump_directory
+    # Give SMAC a distinct objective so falling back to mean solve time fails this test.
+    wall_time = 0.25
 
     class DummyScenario:
         def __init__(
@@ -690,6 +691,7 @@ def test_run_until_stopped_writes_best_so_far_after_keyboard_interrupt(
             cost, additional_info = self.target_function(
                 self.scenario.configspace.get_default_configuration()
             )
+            assert cost == wall_time
             trial_info = SimpleNamespace(
                 config=self.scenario.configspace.get_default_configuration()
             )
@@ -712,28 +714,9 @@ def test_run_until_stopped_writes_best_so_far_after_keyboard_interrupt(
             "returncode": 0,
             "replay_result_path": str(kwargs["replay_result_path"]),
             "schema_errors": [],
-            "subprocess_wall_time_sec": 0.2,
+            "subprocess_wall_time_sec": 0.3,
             "failure_reason": None,
-            "replay_result": {
-                **valid_replay_result(),
-                "objective_time_sec_median": 0.1,
-                "total_wall_time_sec": 0.3,
-                "matrix_load_time_sec": 0.01,
-                "solver_setup_time_sec": 0.02,
-                "solve_time_sec_mean": 0.1,
-                "solve_time_sec_median": 0.1,
-                "iterations_total": 5,
-                "snapshots": 1,
-                "steps": [],
-                "converged": True,
-                "reason": "KSP_CONVERGED_RTOL",
-                "reason_code": 2,
-                "rss_request_peak_sample_mb_sum": 128.0,
-                "rss_peak_sample_mb_max_rank": 64.0,
-                "rss_peak_sample_mb_max_node": 128.0,
-                "final_true_relative_residual_mean": 1.0e-9,
-                "final_true_residual_norm_mean": 1.0e-10,
-            },
+            "replay_result": {**single_solve_result(0.1), "total_wall_time_sec": wall_time},
         }
 
     monkeypatch.setattr(
@@ -746,7 +729,8 @@ def test_run_until_stopped_writes_best_so_far_after_keyboard_interrupt(
     replay_binary = write_executable_file(tmp_path / "dummy-replay")
     result = run_tuning(
         TuningSettings(
-            snapshot_directory=snapshot_directory,
+            snapshot_directory=dump_directory,
+            objective_name="total_wall_time_sec",
             output_directory=output_directory,
             replay_binary=replay_binary,
             run_until_stopped=True,
@@ -757,14 +741,15 @@ def test_run_until_stopped_writes_best_so_far_after_keyboard_interrupt(
 
     assert result["status"] == "stopped"
     assert result["stopped_by_user"] is True
-    assert result["best_cost"] == 0.1
+    assert result["best_cost"] == wall_time
     assert (output_directory / "best_petsc_options.txt").exists()
     assert (output_directory / "best_petsc_options.txt").read_text(encoding="utf-8")
 
     summary = yaml.safe_load((output_directory / "tuning_summary.yaml").read_text(encoding="utf-8"))
     assert summary["status"] == "stopped"
+    assert summary["objective_name"] == "total_wall_time_sec"
     assert summary["trial_count"] == 1
-    assert summary["best_trial"]["objective_value"] == 0.1
+    assert summary["best_trial"]["objective_value"] == wall_time
 
     tuning_run = yaml.safe_load((output_directory / "tuning_run.yaml").read_text(encoding="utf-8"))
     assert tuning_run["settings"]["run_until_stopped"] is True
@@ -774,7 +759,7 @@ def test_run_until_stopped_writes_best_so_far_after_keyboard_interrupt(
     assert tuning_run["metadata"]["smac_deterministic"] is True
     assert tuning_run["settings"]["workers"] == 1
     trial_finished = next(event for event in events if event["event"] == "trial_finished")
-    assert trial_finished["best_objective_value_so_far"] == 0.1
+    assert trial_finished["best_objective_value_so_far"] == wall_time
     assert trial_finished["best_trial_number_so_far"] == 1
     assert trial_finished["best_smac_configuration_tag_so_far"]
     assert trial_finished["is_new_best_so_far"] is True
@@ -882,26 +867,7 @@ def test_tuning_uses_auto_detected_replay_binary_when_not_provided(
             "schema_errors": [],
             "subprocess_wall_time_sec": 0.2,
             "failure_reason": None,
-            "replay_result": {
-                **valid_replay_result(),
-                "objective_time_sec_median": 0.1,
-                "total_wall_time_sec": 0.3,
-                "matrix_load_time_sec": 0.01,
-                "solver_setup_time_sec": 0.02,
-                "solve_time_sec_mean": 0.1,
-                "solve_time_sec_median": 0.1,
-                "iterations_total": 5,
-                "snapshots": 1,
-                "steps": [],
-                "converged": True,
-                "reason": "KSP_CONVERGED_RTOL",
-                "reason_code": 2,
-                "rss_request_peak_sample_mb_sum": 128.0,
-                "rss_peak_sample_mb_max_rank": 64.0,
-                "rss_peak_sample_mb_max_node": 128.0,
-                "final_true_relative_residual_mean": 1.0e-9,
-                "final_true_residual_norm_mean": 1.0e-10,
-            },
+            "replay_result": single_solve_result(0.1),
         }
 
     monkeypatch.setattr(
@@ -1067,26 +1033,7 @@ def test_resume_tuning_appends_trials_and_reuses_smac_state(
             "schema_errors": [],
             "subprocess_wall_time_sec": 0.2,
             "failure_reason": None,
-            "replay_result": {
-                **valid_replay_result(),
-                "objective_time_sec_median": 0.6,
-                "total_wall_time_sec": 0.7,
-                "matrix_load_time_sec": 0.01,
-                "solver_setup_time_sec": 0.02,
-                "solve_time_sec_mean": 0.6,
-                "solve_time_sec_median": 0.6,
-                "iterations_total": 5,
-                "snapshots": 1,
-                "steps": [],
-                "converged": True,
-                "reason": "KSP_CONVERGED_RTOL",
-                "reason_code": 2,
-                "rss_request_peak_sample_mb_sum": 128.0,
-                "rss_peak_sample_mb_max_rank": 64.0,
-                "rss_peak_sample_mb_max_node": 128.0,
-                "final_true_relative_residual_mean": 1.0e-9,
-                "final_true_residual_norm_mean": 1.0e-10,
-            },
+            "replay_result": single_solve_result(0.6),
         }
 
     monkeypatch.setattr(

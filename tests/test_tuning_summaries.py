@@ -17,8 +17,9 @@ def test_write_tuning_summary_outputs_ranks_successful_trials_first(tmp_path: Pa
             "trial_number": 1,
             "smac_configuration_tag": "failed1",
             "objective_name": "objective_time_sec_median",
-            "objective_value": BAD_COST,
-            "failure_reason": "not converged: KSP_DIVERGED_ITS",
+            # A timeout penalty can be smaller than a successful trial's cost.
+            "objective_value": 0.01,
+            "failure_reason": "solve soft timeout",
             "converged": False,
             "total_wall_time_sec": 0.20,
             "rss_peak_sample_mb_max_rank": 256.0,

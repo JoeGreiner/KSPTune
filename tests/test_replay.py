@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ksptune.replay import (
     build_replay_command,
     build_replay_server_command,
@@ -131,24 +133,7 @@ for index, line in enumerate(sys.stdin, start=1):
     with open(request["replay_json_out"], "w", encoding="utf-8") as handle:
         json.dump(result, handle)
     print(json.dumps({"id": request["id"], "returncode": 0}), flush=True)
-""".replace(
-            "REPLAY_RESULT",
-            repr(
-                {
-                    **valid_replay_result(),
-                    "objective_time_sec_median": 0.1,
-                    "total_wall_time_sec": 0.1,
-                    "converged": True,
-                    "reason_code": 2,
-                    "solve_time_sec_mean": 0.1,
-                    "solve_time_sec_median": 0.1,
-                    "solver_setup_time_sec": 0.0,
-                    "iterations_total": 1,
-                    "snapshots": 1,
-                    "steps": [],
-                }
-            ),
-        ),
+""".replace("REPLAY_RESULT", repr(valid_replay_result())),
         encoding="utf-8",
     )
     replay_binary.chmod(0o755)
@@ -196,24 +181,7 @@ with open(request["replay_json_out"], "w", encoding="utf-8") as handle:
     json.dump(result, handle)
 print("launcher noise before JSON")
 print(json.dumps({"id": request["id"], "returncode": 0}), flush=True)
-""".replace(
-            "REPLAY_RESULT",
-            repr(
-                {
-                    **valid_replay_result(),
-                    "objective_time_sec_median": 0.1,
-                    "total_wall_time_sec": 0.1,
-                    "converged": True,
-                    "reason_code": 2,
-                    "solve_time_sec_mean": 0.1,
-                    "solve_time_sec_median": 0.1,
-                    "solver_setup_time_sec": 0.0,
-                    "iterations_total": 1,
-                    "snapshots": 1,
-                    "steps": [],
-                }
-            ),
-        ),
+""".replace("REPLAY_RESULT", repr(valid_replay_result())),
         encoding="utf-8",
     )
     replay_binary.chmod(0o755)
@@ -258,24 +226,7 @@ for index, line in enumerate(sys.stdin, start=1):
         print(json.dumps({"id": request["id"], "returncode": 0}), flush=True)
     else:
         time.sleep(5)
-""".replace(
-            "REPLAY_RESULT",
-            repr(
-                {
-                    **valid_replay_result(),
-                    "objective_time_sec_median": 0.1,
-                    "total_wall_time_sec": 0.1,
-                    "converged": True,
-                    "reason_code": 2,
-                    "solve_time_sec_mean": 0.1,
-                    "solve_time_sec_median": 0.1,
-                    "solver_setup_time_sec": 0.0,
-                    "iterations_total": 1,
-                    "snapshots": 1,
-                    "steps": [],
-                }
-            ),
-        ),
+""".replace("REPLAY_RESULT", repr(valid_replay_result())),
         encoding="utf-8",
     )
     replay_binary.chmod(0o755)
@@ -411,7 +362,14 @@ def valid_replay_result() -> dict:
         "solve_count": 2,
         "iterations_total": 5,
         "snapshots": 2,
-        "steps": [],
+        "steps": [
+            {
+                "solve_time_sec": seconds,
+                "final_true_residual_norm": 1.0e-8,
+                "final_true_relative_residual": 1.0e-9,
+            }
+            for seconds in (0.08, 0.1)
+        ],
         "nullspace": "field",
         "field_nullspace_index": 1,
         "field_nullspace_block_size": 2,
@@ -505,17 +463,24 @@ def valid_replay_result() -> dict:
     }
 
 
+def single_solve_result(seconds: float) -> dict:
+    result = valid_replay_result()
+    result["snapshots"] = result["solve_count"] = 1
+    result["steps"] = [dict(result["steps"][0], solve_time_sec=seconds)]
+    result["objective_time_sec_median"] = seconds
+    for metric in ("total", "mean", "median", "min", "max"):
+        result[f"solve_time_sec_{metric}"] = seconds
+    result["solve_time_sec_stddev"] = result["solve_time_sec_range"] = 0.0
+    result["solve_time_sec_sem"] = result["solve_time_sec_relative_sem"] = None
+    return result
+
+
 def test_validate_replay_result_accepts_clear_metric_names() -> None:
     assert validate_replay_result(valid_replay_result()) == []
 
 
 def test_validate_replay_result_accepts_unavailable_solve_time_sem() -> None:
-    replay_result = valid_replay_result()
-    replay_result["solve_count"] = 1
-    replay_result["solve_time_sec_sem"] = None
-    replay_result["solve_time_sec_relative_sem"] = None
-
-    assert validate_replay_result(replay_result) == []
+    assert validate_replay_result(single_solve_result(0.1)) == []
 
 
 def test_validate_replay_result_reports_missing_metric() -> None:
@@ -553,6 +518,8 @@ def test_replay_objective_uses_scaled_cost_for_soft_timeout() -> None:
     replay_result["converged"] = False
     replay_result["reason"] = "KSP_DIVERGED_ITS"
     replay_result["soft_timeout_triggered"] = True
+    replay_result["steps"].pop()
+    replay_result["solve_count"] = 1
     replay_result["soft_timeout_sec"] = 12.5
     replay_result["soft_timeout_elapsed_sec"] = 12.8
     replay_record = {
@@ -613,117 +580,21 @@ def test_replay_objective_uses_scaled_cost_for_oom_kill() -> None:
     )
 
 
-def test_replay_objective_uses_bad_cost_for_large_true_relative_residual() -> None:
-    replay_result = valid_replay_result()
-    replay_result["final_true_relative_residual_mean"] = 2.235
-    replay_record = {
-        "returncode": 0,
-        "replay_result": replay_result,
-        "schema_errors": [],
-    }
+@pytest.mark.parametrize("field", ["final_true_relative_residual", "final_true_residual_norm"])
+def test_worst_step_decides_acceptance_even_when_mean_passes(field: str) -> None:
+    result = valid_replay_result()
+    record = {"returncode": 0, "replay_result": result}
+    result["steps"][1][field] = 1e-4
+    result[field + "_mean"] = (result["steps"][0][field] + 1e-4) / 2
+    accepted = evaluate_replay(record, objective_name="solve_time_sec_max", bad_cost=BAD_COST)
+    assert accepted.status == "success"
+    assert accepted.objective_value == result["solve_time_sec_max"]
 
-    assert evaluate_replay(replay_record, bad_cost=BAD_COST).failure_reason == (
-        "true relative residual too large: 2.235 > 0.0001"
-    )
-    assert (
-        evaluate_replay(
-            replay_record,
-            objective_name="objective_time_sec_median",
-            bad_cost=BAD_COST,
-        ).objective_value
-        == BAD_COST
-    )
-
-
-def test_replay_objective_accepts_true_relative_residual_below_default_gate() -> None:
-    replay_result = valid_replay_result()
-    replay_result["final_true_relative_residual_mean"] = 4.5e-5
-    replay_record = {
-        "returncode": 0,
-        "replay_result": replay_result,
-        "schema_errors": [],
-    }
-
-    assert evaluate_replay(replay_record, bad_cost=BAD_COST).failure_reason is None
-    assert (
-        evaluate_replay(
-            replay_record,
-            objective_name="objective_time_sec_median",
-            bad_cost=BAD_COST,
-        ).objective_value
-        == replay_result["objective_time_sec_median"]
-    )
-
-
-def test_replay_objective_uses_bad_cost_for_large_true_residual_norm() -> None:
-    replay_result = valid_replay_result()
-    replay_result["final_true_relative_residual_mean"] = 4.5e-5
-    replay_result["final_true_residual_norm_mean"] = 2.0e-4
-    replay_record = {
-        "returncode": 0,
-        "replay_result": replay_result,
-        "schema_errors": [],
-    }
-
-    assert evaluate_replay(replay_record, bad_cost=BAD_COST).failure_reason == ("true residual norm too large: 0.0002 > 0.0001")
-    assert (
-        evaluate_replay(
-            replay_record,
-            objective_name="objective_time_sec_median",
-            bad_cost=BAD_COST,
-        ).objective_value
-        == BAD_COST
-    )
-
-
-def test_replay_failure_reason_checks_step_max_before_mean_residual() -> None:
-    replay_result = valid_replay_result()
-    replay_result["final_true_relative_residual_mean"] = 1.0e-9
-    replay_result["steps"] = [
-        {
-            "solve_time_sec": 0.1,
-            "final_true_residual_norm": 1e-10,
-            "final_true_relative_residual": 2.0e-6,
-        },
-        {
-            "solve_time_sec": 0.1,
-            "final_true_residual_norm": 1e-10,
-            "final_true_relative_residual": 2.235,
-        },
-    ]
-    replay_record = {
-        "returncode": 0,
-        "replay_result": replay_result,
-        "schema_errors": [],
-    }
-
-    assert evaluate_replay(replay_record, bad_cost=BAD_COST).failure_reason == (
-        "true relative residual too large: 2.235 > 0.0001"
-    )
-
-
-def test_replay_failure_reason_checks_step_max_before_mean_residual_norm() -> None:
-    replay_result = valid_replay_result()
-    replay_result["final_true_residual_norm_mean"] = 1.0e-9
-    replay_result["steps"] = [
-        {
-            "solve_time_sec": 0.1,
-            "final_true_relative_residual": 1e-10,
-            "final_true_residual_norm": 2.0e-6,
-        },
-        {
-            "solve_time_sec": 0.1,
-            "final_true_relative_residual": 1e-10,
-            "final_true_residual_norm": 2.0e-4,
-        },
-    ]
-    replay_record = {
-        "returncode": 0,
-        "replay_result": replay_result,
-        "schema_errors": [],
-    }
-
-    assert evaluate_replay(replay_record, bad_cost=BAD_COST).failure_reason == ("true residual norm too large: 0.0002 > 0.0001")
+    result["steps"][1][field] = 1.5e-4
+    result[field + "_mean"] = (result["steps"][0][field] + 1.5e-4) / 2
+    rejected = evaluate_replay(record, bad_cost=BAD_COST)
+    assert rejected.status == "residual_rejected"
+    assert rejected.objective_value == BAD_COST
 
 
 def test_replay_failure_reason_explains_petsc_signal_returncode() -> None:

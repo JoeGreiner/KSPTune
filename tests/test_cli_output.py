@@ -17,210 +17,6 @@ def strip_ansi(text: str) -> str:
     return ANSI_RE.sub("", text)
 
 
-def test_tune_parser_accepts_quiet_mode() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--dry-run",
-            "--quiet",
-        ]
-    )
-
-    assert args.quiet is True
-    assert args.trials is None
-    assert args.color == "auto"
-    assert args.workers == 1
-    assert args.nullspace == "from-metadata"
-    assert args.deduplicate_matrices is True
-    assert args.reuse_ksp_setup is True
-    assert args.use_initial_guess is True
-    assert args.mpiexec_args == []
-    assert args.replay_cache_memory_mb is None
-    assert args.replay_startup_timeout_sec is None
-    assert args.soft_timeout_sec is None
-    assert args.hard_timeout_sec is None
-    assert args.hypre_hierarchy_diagnostics == "auto"
-    assert args.max_true_relative_residual == 1.0e-4
-    assert args.max_true_residual_norm == 1.0e-4
-    assert args.fast_fail is False
-
-
-def test_tune_parser_accepts_fast_fail_mode() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--fast-fail",
-        ]
-    )
-
-    assert args.fast_fail is True
-
-
-def test_tune_parser_accepts_launcher_args_and_replay_cache_budget() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--mpiexec",
-            "srun",
-            "--mpiexec-arg=--exclusive",
-            "--mpiexec-arg=--cpu-bind=cores",
-            "--replay-cache-memory-mb",
-            "4096",
-        ]
-    )
-
-    assert args.mpiexec == "srun"
-    assert args.mpiexec_args == ["--exclusive", "--cpu-bind=cores"]
-    assert args.replay_cache_memory_mb == 4096
-
-
-def test_tune_parser_accepts_replay_startup_timeout() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--hard-timeout-sec",
-            "240",
-            "--replay-startup-timeout-sec",
-            "3600",
-        ]
-    )
-
-    assert args.hard_timeout_sec == 240
-    assert args.replay_startup_timeout_sec == 3600
-
-
-def test_tune_parser_accepts_soft_and_hard_timeouts() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--soft-timeout-sec",
-            "100",
-            "--hard-timeout-sec",
-            "150",
-        ]
-    )
-
-    assert args.soft_timeout_sec == 100
-    assert args.hard_timeout_sec == 150
-
-
-def test_tune_parser_accepts_true_relative_residual_gate() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--max-true-relative-residual",
-            "1e-3",
-        ]
-    )
-
-    assert args.max_true_relative_residual == 1.0e-3
-
-
-def test_tune_parser_accepts_true_residual_norm_gate() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--max-true-residual-norm",
-            "1e-3",
-        ]
-    )
-
-    assert args.max_true_residual_norm == 1.0e-3
-
-
-def test_tune_parser_accepts_matrix_deduplication_opt_out() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--no-deduplicate-matrices",
-        ]
-    )
-
-    assert args.deduplicate_matrices is False
-
-
-def test_tune_parser_accepts_ksp_setup_reuse_opt_out() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--no-reuse-ksp-setup",
-        ]
-    )
-
-    assert args.reuse_ksp_setup is False
-
-
-def test_tune_parser_accepts_initial_guess_opt_out() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--no-initial-guess",
-        ]
-    )
-
-    assert args.use_initial_guess is False
-
-
 def test_tune_parser_accepts_run_until_stopped_mode() -> None:
     args = build_parser().parse_args(
         [
@@ -238,23 +34,7 @@ def test_tune_parser_accepts_run_until_stopped_mode() -> None:
     )
 
     assert args.run_until_stopped is True
-
-
-def test_tune_parser_accepts_force_restart() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--force-restart",
-        ]
-    )
-
-    assert args.force_restart is True
+    assert args.color == "auto"
 
 
 def test_resume_parser_accepts_runtime_overrides() -> None:
@@ -305,24 +85,6 @@ def test_tune_parser_accepts_color_and_worker_mode() -> None:
 
     assert args.color == "always"
     assert args.workers == 3
-
-
-def test_tune_parser_accepts_nullspace_mode() -> None:
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--nullspace",
-            "field:1,block_size=2",
-        ]
-    )
-
-    assert args.nullspace == "field:1,block_size=2"
 
 
 def test_analyze_snapshots_parser_accepts_petsc_options() -> None:
@@ -444,32 +206,34 @@ def testcolor_enabled_respects_mode_and_no_color(monkeypatch) -> None:
     assert cli_module.color_enabled("always") is True
 
 
-def test_tune_command_runs_until_stopped_by_default(monkeypatch) -> None:
-    captured = {}
+def run_tune_command(monkeypatch, *options):
     args = build_parser().parse_args(
         [
             "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--dry-run",
+            "--snapshot-directory", "snapshots.csv",
+            "--parameter-search-space", "petsc.boomeramg_basic",
+            "--output-directory", "run",
             "--quiet",
+            *options,
         ]
     )
-
-    monkeypatch.setattr(cli_module, "load_parameter_search_space", lambda name, seed: "space")
+    captured = {}
 
     def fake_run_tuning(settings, **kwargs):
         captured.update(asdict(settings))
-        captured.update(kwargs)
-        return {"status": "dry-run"}
+        captured["progress_callback"] = kwargs["progress_callback"]
+        return {"status": "dry-run" if settings.dry_run else "completed"}
 
+    monkeypatch.setattr(cli_module, "load_parameter_search_space", lambda name, seed: "space")
     monkeypatch.setattr(cli_module, "run_tuning", fake_run_tuning)
-
     assert cli_module.cmd_tune(args) == 0
+    return captured
+
+
+def test_tune_command_runs_until_stopped_by_default(monkeypatch) -> None:
+    captured = run_tune_command(monkeypatch, "--dry-run")
+    assert captured["workers"] == 1
+    assert captured["nullspace"] == "from-metadata"
     assert captured["trials"] is None
     assert captured["run_until_stopped"] is True
     assert captured["deduplicate_matrices"] is True
@@ -488,49 +252,21 @@ def test_tune_command_runs_until_stopped_by_default(monkeypatch) -> None:
 
 
 def test_tune_command_uses_fixed_trials_when_requested(monkeypatch) -> None:
-    captured = {}
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--trials",
-            "5",
-            "--workers",
-            "4",
-            "--nullspace",
-            "field:1,block_size=2",
-            "--max-true-relative-residual",
-            "1e-3",
-            "--max-true-residual-norm",
-            "2e-3",
-            "--soft-timeout-sec",
-            "100",
-            "--hard-timeout-sec",
-            "150",
-            "--replay-startup-timeout-sec",
-            "900",
-            "--fast-fail",
-            "--hypre-hierarchy-diagnostics",
-            "off",
-            "--quiet",
-        ]
+    captured = run_tune_command(
+        monkeypatch,
+        "--trials", "5",
+        "--workers", "4",
+        "--objective", "total_wall_time_sec",
+        "--nullspace", "field:1,block_size=2",
+        "--max-true-relative-residual", "1e-3",
+        "--max-true-residual-norm", "2e-3",
+        "--soft-timeout-sec", "100",
+        "--hard-timeout-sec", "180",
+        "--replay-startup-timeout-sec", "900",
+        "--fast-fail",
+        "--hypre-hierarchy-diagnostics", "off",
     )
-
-    monkeypatch.setattr(cli_module, "load_parameter_search_space", lambda name, seed: "space")
-
-    def fake_run_tuning(settings, **kwargs):
-        captured.update(asdict(settings))
-        captured.update(kwargs)
-        return {"status": "completed"}
-
-    monkeypatch.setattr(cli_module, "run_tuning", fake_run_tuning)
-
-    assert cli_module.cmd_tune(args) == 0
+    assert captured["objective_name"] == "total_wall_time_sec"
     assert captured["trials"] == 5
     assert captured["workers"] == 4
     assert captured["nullspace"] == "field:1,block_size=2"
@@ -540,161 +276,36 @@ def test_tune_command_uses_fixed_trials_when_requested(monkeypatch) -> None:
     assert captured["max_true_relative_residual"] == 1.0e-3
     assert captured["max_true_residual_norm"] == 2.0e-3
     assert captured["soft_timeout_sec"] == 100
-    assert captured["hard_timeout_sec"] == 150
+    assert captured["hard_timeout_sec"] == 180
     assert captured["replay_startup_timeout_sec"] == 900
     assert captured["hypre_hierarchy_diagnostics"] == "off"
     assert captured["fast_fail"] is True
     assert captured["force_restart"] is False
 
 
-def test_tune_command_forwards_matrix_deduplication_opt_out(monkeypatch) -> None:
-    captured = {}
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--no-deduplicate-matrices",
-            "--quiet",
-        ]
-    )
-
-    monkeypatch.setattr(cli_module, "load_parameter_search_space", lambda name, seed: "space")
-
-    def fake_run_tuning(settings, **kwargs):
-        captured.update(asdict(settings))
-        captured.update(kwargs)
-        return {"status": "completed"}
-
-    monkeypatch.setattr(cli_module, "run_tuning", fake_run_tuning)
-
-    assert cli_module.cmd_tune(args) == 0
-    assert captured["deduplicate_matrices"] is False
-
-
-def test_tune_command_forwards_ksp_setup_reuse_opt_out(monkeypatch) -> None:
-    captured = {}
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--no-reuse-ksp-setup",
-            "--quiet",
-        ]
-    )
-
-    monkeypatch.setattr(cli_module, "load_parameter_search_space", lambda name, seed: "space")
-
-    def fake_run_tuning(settings, **kwargs):
-        captured.update(asdict(settings))
-        captured.update(kwargs)
-        return {"status": "completed"}
-
-    monkeypatch.setattr(cli_module, "run_tuning", fake_run_tuning)
-
-    assert cli_module.cmd_tune(args) == 0
-    assert captured["reuse_ksp_setup"] is False
-
-
-def test_tune_command_forwards_initial_guess_opt_out(monkeypatch) -> None:
-    captured = {}
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--no-initial-guess",
-            "--quiet",
-        ]
-    )
-
-    monkeypatch.setattr(cli_module, "load_parameter_search_space", lambda name, seed: "space")
-
-    def fake_run_tuning(settings, **kwargs):
-        captured.update(asdict(settings))
-        captured.update(kwargs)
-        return {"status": "completed"}
-
-    monkeypatch.setattr(cli_module, "run_tuning", fake_run_tuning)
-
-    assert cli_module.cmd_tune(args) == 0
-    assert captured["use_initial_guess"] is False
-
-
-def test_tune_command_forwards_force_restart(monkeypatch) -> None:
-    captured = {}
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--force-restart",
-            "--quiet",
-        ]
-    )
-
-    monkeypatch.setattr(cli_module, "load_parameter_search_space", lambda name, seed: "space")
-
-    def fake_run_tuning(settings, **kwargs):
-        captured.update(asdict(settings))
-        captured.update(kwargs)
-        return {"status": "completed"}
-
-    monkeypatch.setattr(cli_module, "run_tuning", fake_run_tuning)
-
-    assert cli_module.cmd_tune(args) == 0
-    assert captured["force_restart"] is True
+@pytest.mark.parametrize(
+    "flag, setting, expected",
+    [
+        ("--no-deduplicate-matrices", "deduplicate_matrices", False),
+        ("--no-reuse-ksp-setup", "reuse_ksp_setup", False),
+        ("--no-initial-guess", "use_initial_guess", False),
+        ("--force-restart", "force_restart", True),
+    ],
+)
+def test_tune_command_forwards_flag(monkeypatch, flag, setting, expected) -> None:
+    assert run_tune_command(monkeypatch, flag)[setting] is expected
 
 
 def test_tune_command_forwards_launcher_args_and_cache_budget(monkeypatch) -> None:
-    captured = {}
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--mpiexec",
-            "srun",
-            "--mpiexec-arg=--exclusive",
-            "--replay-cache-memory-mb",
-            "1024",
-            "--quiet",
-        ]
+    captured = run_tune_command(
+        monkeypatch,
+        "--mpiexec", "srun",
+        "--mpiexec-arg=--exclusive",
+        "--mpiexec-arg=--cpu-bind=cores",
+        "--replay-cache-memory-mb", "1024",
     )
-
-    monkeypatch.setattr(cli_module, "load_parameter_search_space", lambda name, seed: "space")
-
-    def fake_run_tuning(settings, **kwargs):
-        captured.update(asdict(settings))
-        captured.update(kwargs)
-        return {"status": "completed"}
-
-    monkeypatch.setattr(cli_module, "run_tuning", fake_run_tuning)
-
-    assert cli_module.cmd_tune(args) == 0
     assert captured["mpiexec"] == "srun"
-    assert captured["mpiexec_args"] == ["--exclusive"]
+    assert captured["mpiexec_args"] == ["--exclusive", "--cpu-bind=cores"]
     assert captured["replay_cache_memory_mb"] == 1024
 
 
@@ -750,34 +361,7 @@ def test_resume_command_forwards_runtime_overrides(monkeypatch) -> None:
 
 
 def test_tune_command_quiet_mode_does_not_emit_color(monkeypatch, capsys) -> None:
-    captured = {}
-    args = build_parser().parse_args(
-        [
-            "tune",
-            "--snapshot-directory",
-            "snapshots.csv",
-            "--parameter-search-space",
-            "petsc.boomeramg_basic",
-            "--output-directory",
-            "run",
-            "--dry-run",
-            "--quiet",
-            "--color",
-            "always",
-        ]
-    )
-
-    monkeypatch.setattr(cli_module, "load_parameter_search_space", lambda name, seed: "space")
-
-    def fake_run_tuning(settings, **kwargs):
-        captured.update(asdict(settings))
-        captured.update(kwargs)
-        return {"status": "dry-run"}
-
-    monkeypatch.setattr(cli_module, "run_tuning", fake_run_tuning)
-
-    assert cli_module.cmd_tune(args) == 0
-
+    captured = run_tune_command(monkeypatch, "--dry-run", "--color", "always")
     output = capsys.readouterr().out
     assert captured["progress_callback"] is None
     assert "\x1b[" not in output
