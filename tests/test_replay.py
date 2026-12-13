@@ -580,6 +580,22 @@ def test_replay_objective_uses_scaled_cost_for_oom_kill() -> None:
     )
 
 
+@pytest.mark.parametrize("remaining", [0, 1])
+def test_success_requires_all_measured_steps(remaining: int) -> None:
+    result = valid_replay_result()
+    result["steps"] = result["steps"][:remaining]
+    result["solve_count"] = remaining
+    evaluation = evaluate_replay({"returncode": 0, "replay_result": result}, bad_cost=BAD_COST)
+    assert evaluation.status == "invalid_result"
+
+
+def test_negative_solve_time_cannot_win() -> None:
+    result = valid_replay_result()
+    result["solve_time_sec_mean"] = -0.1
+    evaluation = evaluate_replay({"returncode": 0, "replay_result": result}, bad_cost=BAD_COST)
+    assert evaluation.status == "invalid_result"
+
+
 @pytest.mark.parametrize("field", ["final_true_relative_residual", "final_true_residual_norm"])
 def test_worst_step_decides_acceptance_even_when_mean_passes(field: str) -> None:
     result = valid_replay_result()

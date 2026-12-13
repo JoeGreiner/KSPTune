@@ -44,6 +44,7 @@ from .replay_results import (
     DEFAULT_MAX_TRUE_RESIDUAL_NORM,
     evaluate_replay,
     replay_metric_summary,
+    validate_residual_limits,
 )
 from .replay import (
     close_replay_processes,
@@ -644,6 +645,7 @@ class TuningSettings:
     force_restart: bool = False
 
     def __post_init__(self) -> None:
+        validate_residual_limits(self.max_true_relative_residual, self.max_true_residual_norm)
         if self.trials is None:
             object.__setattr__(self, "run_until_stopped", True)
         if self.hard_timeout_sec is None and self.soft_timeout_sec is not None:
@@ -1152,6 +1154,10 @@ def resume_tuning(
     previous_run = saved_run["metadata"]
     if settings_values["dry_run"]:
         raise ValueError("Cannot resume a dry-run tuning directory.")
+    # SMAC keeps the costs assigned under the original limits.
+    for name in ("max_true_relative_residual", "max_true_residual_norm"):
+        if name in overrides and overrides[name] != settings_values.get(name):
+            raise ValueError(f"Cannot change {name} on resume. Start a new run instead.")
     settings_values.update(output_directory=output_path, force_restart=False)
     if previous_run["replay_binary_auto_detected"]:
         settings_values["replay_binary"] = None

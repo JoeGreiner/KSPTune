@@ -110,6 +110,12 @@ def is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def validate_residual_limits(relative: float | None, absolute: float | None) -> None:
+    for label, limit in (("relative", relative), ("absolute", absolute)):
+        if limit is not None and (not is_number(limit) or limit < 0):
+            raise ValueError(f"The {label} residual limit must be finite and nonnegative.")
+
+
 def validate_string_metric_map(value: Any, name: str) -> list[str]:
     if not isinstance(value, dict):
         return [f"replay metric must be an object: {name}"]
@@ -209,6 +215,8 @@ def validate_replay_result(
         valid = is_number(value) if kind is float else type(value) is kind
         if not valid:
             errors.append(f"replay metric must be {kind.__name__}: {field}")
+        elif field.startswith("solve_time_sec_") and value < 0:
+            errors.append(f"negative solve time: {field}")
     if objective_name not in replay_result:
         errors.append(f"missing objective metric: {objective_name}")
     elif not is_number(replay_result[objective_name]):
@@ -218,6 +226,11 @@ def validate_replay_result(
     if not isinstance(steps, list):
         errors.append("replay metric must be a list: steps")
     else:
+        # A soft timeout can legitimately interrupt a snapshot or its warmup.
+        if not errors and replay_result["converged"] and not replay_result["soft_timeout_triggered"]:
+            expected = replay_result["snapshots"] * replay_result["repeat"]
+            if not steps or len(steps) != replay_result["solve_count"] or len(steps) != expected:
+                errors.append("incomplete replay: expected one measured step per snapshot and repeat")
         for index, step in enumerate(steps):
             if not isinstance(step, dict):
                 errors.append(f"replay step must be an object: steps[{index}]")
@@ -227,6 +240,8 @@ def validate_replay_result(
             ):
                 if not is_number(step.get(field)):
                     errors.append(f"replay step metric must be finite: steps[{index}].{field}")
+                elif step[field] < 0:
+                    errors.append(f"negative replay step metric: steps[{index}].{field}")
     if "pc_diagnostics" in replay_result:
         errors.extend(validate_pc_diagnostics(replay_result["pc_diagnostics"]))
     return errors
@@ -246,6 +261,7 @@ def evaluate_replay(
     max_true_relative_residual: float | None = DEFAULT_MAX_TRUE_RELATIVE_RESIDUAL,
     max_true_residual_norm: float | None = DEFAULT_MAX_TRUE_RESIDUAL_NORM,
 ) -> ReplayEvaluation:
+    validate_residual_limits(max_true_relative_residual, max_true_residual_norm)
     returncode = replay_record.get("returncode")
     failure_reason = replay_record.get("failure_reason")
     if failure_reason or returncode != 0:
@@ -284,17 +300,11 @@ def evaluate_replay(
     if not result["converged"]:
         return ReplayEvaluation("nonconverged", bad_cost, f"not converged: {result['reason']}")
 
-    for field, mean_field, limit, label in (
-        (
-            "final_true_relative_residual", "final_true_relative_residual_mean",
-            max_true_relative_residual, "true relative residual",
-        ),
-        (
-            "final_true_residual_norm", "final_true_residual_norm_mean",
-            max_true_residual_norm, "true residual norm",
-        ),
+    for field, limit, label in (
+        ("final_true_relative_residual", max_true_relative_residual, "true relative residual"),
+        ("final_true_residual_norm", max_true_residual_norm, "true residual norm"),
     ):
-        residual = max((step[field] for step in result["steps"]), default=result[mean_field])
+        residual = max(step[field] for step in result["steps"])
         if limit is not None and residual > limit:
             return ReplayEvaluation(
                 "residual_rejected", bad_cost, f"{label} too large: {residual:.6g} > {limit:.6g}"

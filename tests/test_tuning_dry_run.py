@@ -1083,6 +1083,23 @@ def test_resume_tuning_appends_trials_and_reuses_smac_state(
     assert scenario_json["n_workers"] == 2
 
 
+@pytest.mark.parametrize("limit", [float("nan"), float("inf"), -1.0])
+def test_invalid_residual_limit_fails_before_tuning(limit: float) -> None:
+    with pytest.raises(ValueError, match="residual limit"):
+        TuningSettings(snapshot_directory="in", output_directory="out", max_true_residual_norm=limit)
+
+
+@pytest.mark.parametrize("name", ["max_true_relative_residual", "max_true_residual_norm"])
+def test_resume_cannot_change_acceptance_of_existing_trials(tmp_path: Path, name: str) -> None:
+    write_minimal_snapshot(tmp_path)
+    output = tmp_path / "run"
+    write_resume_run(output, tmp_path, replay_binary=write_executable_file(tmp_path / "replay"))
+    saved = (output / "tuning_run.yaml").read_bytes()
+    with pytest.raises(ValueError, match=name):
+        resume_tuning(output, overrides={name: 1e-8})
+    assert (output / "tuning_run.yaml").read_bytes() == saved
+
+
 def test_resume_tuning_refreshes_outputs_when_target_is_already_reached(
     tmp_path: Path,
 ) -> None:
@@ -1107,8 +1124,8 @@ def test_resume_tuning_refreshes_outputs_when_target_is_already_reached(
             "soft_timeout_sec": 80.0,
             "hard_timeout_sec": 120.0,
             "replay_startup_timeout_sec": 1800.0,
-            "max_true_relative_residual": 1.0e-3,
-            "max_true_residual_norm": 2.0e-3,
+            "max_true_relative_residual": 2.0e-4,
+            "max_true_residual_norm": 3.0e-4,
         },
     )
 
@@ -1122,8 +1139,8 @@ def test_resume_tuning_refreshes_outputs_when_target_is_already_reached(
     assert tuning_run["settings"]["soft_timeout_sec"] == 80.0
     assert tuning_run["settings"]["hard_timeout_sec"] == 120.0
     assert tuning_run["settings"]["replay_startup_timeout_sec"] == 1800.0
-    assert tuning_run["settings"]["max_true_relative_residual"] == 1.0e-3
-    assert tuning_run["settings"]["max_true_residual_norm"] == 2.0e-3
+    assert tuning_run["settings"]["max_true_relative_residual"] == 2.0e-4
+    assert tuning_run["settings"]["max_true_residual_norm"] == 3.0e-4
 
 
 def test_tuning_configures_seeded_first_initial_design(

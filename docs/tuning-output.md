@@ -138,4 +138,8 @@ checked separately against `true_rel_gate<=1e-4`.
 
 `tuning_run.yaml` stores settings and derived metadata separately (format version 2);
 `configspace.json` stores the search space. Resume requires a version-2 run.
+Residual limits stay fixed on resume because SMAC reuses the original trial scores.
+Start a new run to change either limit. You can still adjust timeouts on resume.
+With a soft timeout enabled, MPI ranks check the maximum elapsed time together at
+each convergence check while the solver is iterating.
 Use `--hard-timeout-sec` for the request timeout; the former `--timeout-sec` alias was removed from `tune` and `resume`.

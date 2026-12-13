@@ -1755,8 +1755,11 @@ PetscErrorCode soft_timeout_converged(KSP ksp,
 
   PetscLogDouble now = 0.0;
   KSPTUNE_PETSC_CALL(PetscTime(&now));
-  const double elapsed = timeout_context->solve_elapsed_before_sec +
+  double elapsed = timeout_context->solve_elapsed_before_sec +
       double(now - timeout_context->solve_start_time_sec);
+  // All ranks must leave the collective solve on the same iteration.
+  PetscCallMPI(MPI_Allreduce(MPI_IN_PLACE, &elapsed, 1, MPI_DOUBLE, MPI_MAX,
+                             PetscObjectComm((PetscObject)ksp)));
   if(elapsed >= timeout_context->soft_timeout_sec) {
     *reason = KSP_DIVERGED_ITS;
     if(timeout_context->soft_timeout_triggered) {
@@ -1992,7 +1995,7 @@ PetscErrorCode replay_snapshot(const replay_args& args,
     KSPTUNE_PETSC_CALL(KSPGetConvergedReason(ksp, &reason));
     KSPTUNE_PETSC_CALL(KSPGetIterationNumber(ksp, &ksp_iterations));
     KSPTUNE_PETSC_CALL(KSPGetResidualNorm(ksp, &final_ksp_residual_norm));
-    if(reason < 0) {
+    if(reason <= 0) {
       if(aggregate.converged) aggregate.reason_code = int(reason);
       aggregate.converged = false;
     } else if(aggregate.converged) {
